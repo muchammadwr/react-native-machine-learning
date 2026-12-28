@@ -5,7 +5,10 @@
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
     "@expo/vector-icons": "^15.0.2",
+    "@mediapipe/hands": "^0.4.1675469240",
     "@mediapipe/tasks-vision": "^1.5.0",
+    "@tensorflow-models/hand-pose-detection": "^2.0.1",
+    "@tensorflow/tfjs": "^4.22.0",
     "expo": "~58.1.5",
     "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
@@ -23,13 +26,17 @@
   "devDependencies": {
     "@types/react": "~19.3.0",
     "babel-preset-expo": "~58.0.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
   },
   "scripts": {
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "train:model": "node scripts/train-gesture-model.mjs",
+    "lint": "expo lint"
   },
   "private": true
 }

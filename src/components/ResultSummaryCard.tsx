@@ -6,7 +6,11 @@ interface ResultSummaryCardProps {
   result: HandDetectionResult;
 }
 
-const FINGER_LABELS: { key: keyof DetectedHand["fingersUp"]; label: string; color: string }[] = [
+const FINGER_LABELS: {
+  key: keyof DetectedHand["fingersUp"];
+  label: string;
+  color: string;
+}[] = [
   { key: "thumb", label: "Jempol", color: "bg-rose-500/20 border-rose-400/50 text-rose-200" },
   { key: "index", label: "Telunjuk", color: "bg-sky-500/20 border-sky-400/50 text-sky-200" },
   { key: "middle", label: "Tengah", color: "bg-indigo-500/20 border-indigo-400/50 text-indigo-200" },
@@ -35,7 +39,7 @@ export function ResultSummaryCard({ result }: ResultSummaryCardProps) {
             {result.inferenceTimeMs} ms
           </Text>
           <Text className="text-slate-400 text-[11px] mt-0.5">
-            {result.imageWidth} × {result.imageHeight} px
+            Backend: {result.backend}
           </Text>
         </View>
 
@@ -46,6 +50,16 @@ export function ResultSummaryCard({ result }: ResultSummaryCardProps) {
           </Text>
           <Text className="text-slate-400 text-[11px] mt-0.5">21 titik / tangan</Text>
         </View>
+      </View>
+
+      {/* Active TensorFlow Model Banner */}
+      <View className="bg-indigo-950/40 border border-indigo-500/30 rounded-2xl px-3.5 py-2.5 gap-0.5">
+        <Text className="text-indigo-200 text-xs font-semibold">
+          {result.engine}
+        </Text>
+        <Text className="text-slate-400 text-[11px]">
+          Classifier: {result.classifierInfo} • {result.imageWidth} × {result.imageHeight} px
+        </Text>
       </View>
 
       {/* No Hand State */}
@@ -61,7 +75,9 @@ export function ResultSummaryCard({ result }: ResultSummaryCardProps) {
         </View>
       ) : (
         result.hands.map((hand, idx) => {
-          const confidencePct = Math.round(hand.confidence * 100);
+          const detectionPct = Math.round(hand.confidence * 100);
+          const gesturePct = Math.round(hand.gestureConfidence * 100);
+
           return (
             <View
               key={`card-hand-${idx}`}
@@ -85,7 +101,7 @@ export function ResultSummaryCard({ result }: ResultSummaryCardProps) {
 
                 <View className="bg-emerald-500/15 border border-emerald-400/40 px-3 py-1.5 rounded-full">
                   <Text className="text-emerald-300 text-xs font-bold">
-                    {confidencePct}% Akurat
+                    {gesturePct}% Softmax
                   </Text>
                 </View>
               </View>
@@ -95,11 +111,11 @@ export function ResultSummaryCard({ result }: ResultSummaryCardProps) {
                 {hand.gesture.description}
               </Text>
 
-              {/* Confidence bar */}
+              {/* Hand detection confidence bar */}
               <View className="gap-1.5">
                 <View className="flex-row justify-between">
                   <Text className="text-slate-400 text-[11px] font-medium">
-                    Skor Kepercayaan Model (Confidence)
+                    Skor Deteksi Tangan (TensorFlow HandPose)
                   </Text>
                   <Text className="text-slate-200 text-[11px] font-semibold">
                     {(hand.confidence * 100).toFixed(1)}%
@@ -108,10 +124,48 @@ export function ResultSummaryCard({ result }: ResultSummaryCardProps) {
                 <View className="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
                   <View
                     className="h-full bg-indigo-500 rounded-full"
-                    style={{ width: `${Math.min(100, Math.max(4, confidencePct))}%` }}
+                    style={{ width: `${Math.min(100, Math.max(4, detectionPct))}%` }}
                   />
                 </View>
               </View>
+
+              {/* Top-3 Neural Network Gesture Probabilities */}
+              {hand.topPredictions.length > 0 && (
+                <View className="gap-2 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
+                  <Text className="text-slate-300 text-[11px] font-semibold">
+                    Distribusi Probabilitas Neural Network (Top-3):
+                  </Text>
+                  {hand.topPredictions.map((pred, predIdx) => {
+                    const probPct = Math.round(pred.probability * 1000) / 10;
+                    return (
+                      <View key={pred.gesture.id} className="gap-1">
+                        <View className="flex-row justify-between items-center">
+                          <Text className="text-slate-200 text-[11px]">
+                            {pred.gesture.emoji} {pred.gesture.name}
+                          </Text>
+                          <Text
+                            className={`text-[11px] font-semibold ${
+                              predIdx === 0 ? "text-emerald-300" : "text-slate-400"
+                            }`}
+                          >
+                            {probPct.toFixed(1)}%
+                          </Text>
+                        </View>
+                        <View className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                          <View
+                            className={`h-full rounded-full ${
+                              predIdx === 0 ? "bg-emerald-400" : "bg-slate-500"
+                            }`}
+                            style={{
+                              width: `${Math.min(100, Math.max(2, probPct))}%`,
+                            }}
+                          />
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
 
               {/* Finger status chips */}
               <View className="gap-2">

@@ -1,10 +1,10 @@
 import {
   DetectedHand,
   FingerState,
-  GestureLabel,
   HandBoundingBox,
   LandmarkPoint,
 } from "../types/hand";
+import { classifyGestureWithModel } from "./tfGestureClassifier";
 
 export const HAND_CONNECTIONS: [number, number][] = [
   // Thumb
@@ -92,7 +92,6 @@ export function detectFingersUp(landmarks: LandmarkPoint[]): FingerState {
   const wrist = landmarks[0];
   const palmScale = Math.max(dist2D(wrist, landmarks[9]), 0.001);
 
-  // Thumb: compare tip vs IP distance to pinky MCP (17) and index MCP (5)
   const thumbTip = landmarks[4];
   const thumbIp = landmarks[3];
   const thumbMcp = landmarks[2];
@@ -104,7 +103,12 @@ export function detectFingersUp(landmarks: LandmarkPoint[]): FingerState {
     dist2D(thumbTip, indexMcp) > palmScale * 0.42 &&
     dist2D(thumbTip, wrist) > dist2D(thumbMcp, wrist) * 1.08;
 
-  const isFingerExtended = (mcpIdx: number, pipIdx: number, dipIdx: number, tipIdx: number): boolean => {
+  const isFingerExtended = (
+    mcpIdx: number,
+    pipIdx: number,
+    dipIdx: number,
+    tipIdx: number
+  ): boolean => {
     const mcp = landmarks[mcpIdx];
     const pip = landmarks[pipIdx];
     const dip = landmarks[dipIdx];
@@ -116,7 +120,11 @@ export function detectFingersUp(landmarks: LandmarkPoint[]): FingerState {
     const tipToMcp = dist2D(tip, mcp);
     const pipToMcp = dist2D(pip, mcp);
 
-    return tipToWrist > pipToWrist * 1.12 && tipToWrist > dipToWrist * 1.02 && tipToMcp > pipToMcp * 1.15;
+    return (
+      tipToWrist > pipToWrist * 1.12 &&
+      tipToWrist > dipToWrist * 1.02 &&
+      tipToMcp > pipToMcp * 1.15
+    );
   };
 
   return {
@@ -125,156 +133,6 @@ export function detectFingersUp(landmarks: LandmarkPoint[]): FingerState {
     middle: isFingerExtended(9, 10, 11, 12),
     ring: isFingerExtended(13, 14, 15, 16),
     pinky: isFingerExtended(17, 18, 19, 20),
-  };
-}
-
-export function classifyGesture(
-  landmarks: LandmarkPoint[],
-  fingers: FingerState
-): GestureLabel {
-  const count = [
-    fingers.thumb,
-    fingers.index,
-    fingers.middle,
-    fingers.ring,
-    fingers.pinky,
-  ].filter(Boolean).length;
-
-  const palmScale = Math.max(dist2D(landmarks[0], landmarks[9]), 0.001);
-  const thumbIndexDist = dist2D(landmarks[4], landmarks[8]);
-
-  // OK sign: thumb tip and index tip touching while middle, ring, pinky are up
-  if (
-    thumbIndexDist < palmScale * 0.35 &&
-    fingers.middle &&
-    fingers.ring &&
-    fingers.pinky
-  ) {
-    return {
-      id: "ok",
-      name: "Tanda OK",
-      englishName: "OK Sign",
-      emoji: "👌",
-      description: "Ujung ibu jari dan telunjuk bertemu membentuk lingkaran.",
-    };
-  }
-
-  if (count === 0) {
-    return {
-      id: "fist",
-      name: "Kepalan Tangan",
-      englishName: "Closed Fist",
-      emoji: "✊",
-      description: "Seluruh jari dalam posisi mengepal.",
-    };
-  }
-
-  if (count === 5) {
-    return {
-      id: "open_palm",
-      name: "Telapak Terbuka",
-      englishName: "Open Palm",
-      emoji: "✋",
-      description: "Kelima jari terbuka lebar dan terdeteksi jelas.",
-    };
-  }
-
-  if (count === 1 && fingers.thumb) {
-    const isDown = landmarks[4].y > landmarks[2].y + palmScale * 0.15;
-    if (isDown) {
-      return {
-        id: "thumbs_down",
-        name: "Jempol Ke Bawah",
-        englishName: "Thumbs Down",
-        emoji: "👎",
-        description: "Ibu jari mengarah ke bawah, jari lainnya terlipat.",
-      };
-    }
-    return {
-      id: "thumbs_up",
-      name: "Jempol / Bagus",
-      englishName: "Thumbs Up",
-      emoji: "👍",
-      description: "Ibu jari terangkat ke atas sebagai tanda setuju.",
-    };
-  }
-
-  if (count === 1 && fingers.index) {
-    return {
-      id: "pointing",
-      name: "Menunjuk (1 Jari)",
-      englishName: "Pointing Up",
-      emoji: "☝️",
-      description: "Hanya jari telunjuk yang terangkat lurus.",
-    };
-  }
-
-  if (count === 2 && fingers.index && fingers.middle) {
-    return {
-      id: "peace",
-      name: "Damai / Victory",
-      englishName: "Peace Sign",
-      emoji: "✌️",
-      description: "Jari telunjuk dan jari tengah terangkat membentuk huruf V.",
-    };
-  }
-
-  if (count === 2 && fingers.thumb && fingers.pinky) {
-    return {
-      id: "shaka",
-      name: "Shaka / Telepon",
-      englishName: "Call Me",
-      emoji: "🤙",
-      description: "Ibu jari dan kelingking terbentang keluar.",
-    };
-  }
-
-  if (count === 2 && fingers.index && fingers.pinky) {
-    return {
-      id: "rock",
-      name: "Rock On",
-      englishName: "Rock Sign",
-      emoji: "🤘",
-      description: "Jari telunjuk dan kelingking terangkat.",
-    };
-  }
-
-  if (count === 3 && fingers.thumb && fingers.index && fingers.pinky) {
-    return {
-      id: "ily",
-      name: "I Love You",
-      englishName: "ILY Sign",
-      emoji: "🤟",
-      description: "Ibu jari, telunjuk, dan kelingking terangkat bersamaan.",
-    };
-  }
-
-  if (count === 3) {
-    return {
-      id: "three",
-      name: "Tiga Jari",
-      englishName: "Three Fingers",
-      emoji: "3️⃣",
-      description: "Tiga jari terdeteksi dalam posisi terbuka.",
-    };
-  }
-
-  if (count === 4) {
-    return {
-      id: "four",
-      name: "Empat Jari",
-      englishName: "Four Fingers",
-      emoji: "4️⃣",
-      description: "Empat jari terdeteksi dalam posisi terbuka.",
-    };
-  }
-
-  return {
-    id: "hand_pose",
-    name: `Tangan (${count} Jari)`,
-    englishName: "Custom Hand Pose",
-    emoji: "🤚",
-    description: `${count} jari terdeteksi dalam posisi terbuka.`,
   };
 }
 
@@ -298,7 +156,8 @@ export function buildDetectedHands(
     const topCategory = handednessList?.[idx]?.[0];
     const rawSide = topCategory?.categoryName ?? topCategory?.displayName ?? "Right";
     const handedness: "Left" | "Right" = rawSide === "Left" ? "Left" : "Right";
-    const confidence = typeof topCategory?.score === "number" ? topCategory.score : 0.95;
+    const confidence =
+      typeof topCategory?.score === "number" ? topCategory.score : 0.95;
 
     const fingersUp = detectFingersUp(landmarks);
     const fingerCount = [
@@ -309,6 +168,8 @@ export function buildDetectedHands(
       fingersUp.pinky,
     ].filter(Boolean).length;
 
+    const classification = classifyGestureWithModel(landmarks);
+
     return {
       index: idx,
       handedness,
@@ -318,7 +179,9 @@ export function buildDetectedHands(
       boundingBox: computeBoundingBox(landmarks),
       fingersUp,
       fingerCount,
-      gesture: classifyGesture(landmarks, fingersUp),
+      gesture: classification.gesture,
+      gestureConfidence: classification.confidence,
+      topPredictions: classification.topPredictions,
     };
   });
 }

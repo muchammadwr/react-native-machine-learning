@@ -7,6 +7,7 @@ import {
   ModelStatus,
 } from "../types/hand";
 import { buildDetectedHands, RawHandednessCategory } from "../ml/handAnalysis";
+import { GESTURE_MODEL_META } from "../ml/tfGestureClassifier";
 import {
   NativeMLBridge,
   NativeMLBridgeHandle,
@@ -21,6 +22,7 @@ interface PendingRequest {
 interface NativeBridgeMessage {
   type: "STATUS" | "RESULT";
   status?: ModelStatus;
+  backend?: string;
   error?: string;
   requestId?: string;
   landmarks?: LandmarkPoint[][];
@@ -39,28 +41,35 @@ export function useHandDetector() {
   const pendingRef = useRef<Map<string, PendingRequest>>(new Map());
   const requestSeqRef = useRef(0);
 
-  const initWebEngine = useCallback(async () => {
-    setModelStatus("loading");
-    setModelError(null);
-    try {
-      const { initWebHandLandmarker } = await import("../ml/webHandDetector");
-      await initWebHandLandmarker();
-      setModelStatus("ready");
-    } catch (err) {
-      setModelStatus("error");
-      setModelError(
-        err instanceof Error
-          ? err.message
-          : "Gagal memuat model MediaPipe HandLandmarker."
-      );
-    }
-  }, []);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
-    if (Platform.OS === "web") {
-      initWebEngine();
-    }
-  }, [initWebEngine]);
+    if (Platform.OS !== "web") return;
+    let cancelled = false;
+
+    import("../ml/webHandDetector")
+      .then(({ initWebHandDetector }) => initWebHandDetector())
+      .then(() => {
+        if (!cancelled) {
+          setModelStatus("ready");
+          setModelError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setModelStatus("error");
+          setModelError(
+            err instanceof Error
+              ? err.message
+              : "Gagal memuat model TensorFlow.js HandPose & Gesture Classifier."
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reloadTick]);
 
   const handleMessageData = useCallback((rawData: string) => {
     try {
@@ -94,7 +103,9 @@ export function useHandDetector() {
           inferenceTimeMs: msg.inferenceTimeMs ?? 1,
           imageWidth: msg.imageWidth ?? 1,
           imageHeight: msg.imageHeight ?? 1,
-          engine: "MediaPipe HandLandmarker (WebView Bridge)",
+          engine: "TensorFlow.js v4.22 (HandPose + Sequential MLP)",
+          backend: msg.backend ?? "WEBGL",
+          classifierInfo: `${GESTURE_MODEL_META.modelType} (${GESTURE_MODEL_META.architecture})`,
         });
       }
     } catch {
@@ -108,14 +119,14 @@ export function useHandDetector() {
   }, []);
 
   const reloadModel = useCallback(() => {
-    if (Platform.OS === "web") {
-      initWebEngine();
-      return;
-    }
     setModelStatus("loading");
     setModelError(null);
+    if (Platform.OS === "web") {
+      setReloadTick((n) => n + 1);
+      return;
+    }
     bridgeRef.current?.postMessage(JSON.stringify({ type: "RELOAD" }));
-  }, [initWebEngine]);
+  }, []);
 
   const detectImage = useCallback(
     async (
@@ -131,7 +142,7 @@ export function useHandDetector() {
           return result;
         }
 
-        // Native iOS / Android: resize image for snappy ML inference and pass as data URI to hidden WebView
+        // Native iOS / Android: resize image for snappy TensorFlow.js inference and send via hidden WebView
         let dataUri: string;
         if (uri.startsWith("data:image/")) {
           dataUri = uri;
@@ -153,7 +164,7 @@ export function useHandDetector() {
         }
 
         if (!bridgeRef.current) {
-          throw new Error("Engine deteksi tangan belum aktif.");
+          throw new Error("Engine TensorFlow.js belum aktif.");
         }
 
         const requestId = `req_${++requestSeqRef.current}`;
@@ -163,10 +174,10 @@ export function useHandDetector() {
             pendingRef.current.delete(requestId);
             reject(
               new Error(
-                "Waktu deteksi habis. Pastikan koneksi internet aktif saat pertama kali memuat model ML."
+                "Waktu deteksi habis. Pastikan koneksi internet aktif saat pertama kali memuat bobot model TensorFlow.js."
               )
             );
-          }, 25000);
+          }, 30000);
 
           pendingRef.current.set(requestId, { resolve, reject, timeoutId });
 

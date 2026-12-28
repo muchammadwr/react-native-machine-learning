@@ -176,7 +176,7 @@ export function HandOverlayCanvas({
               Menganalisis 21 titik landmark tangan...
             </Text>
             <Text className="text-slate-400 text-xs mt-1">
-              Menjalankan inferensi MediaPipe ML
+              Menjalankan inferensi TensorFlow.js
             </Text>
           </View>
         </View>

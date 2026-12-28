@@ -180,7 +180,7 @@ function MainScreen() {
                 HandSense ML
               </Text>
               <Text className="text-slate-400 text-xs">
-                Deteksi Gambar Tangan • 21 Landmarks
+                TensorFlow.js • HandPose &amp; MLP Classifier
               </Text>
             </View>
           </View>
@@ -215,10 +215,10 @@ function MainScreen() {
               }`}
             >
               {modelStatus === "ready"
-                ? "Model Siap"
+                ? "TF.js Siap"
                 : modelStatus === "error"
                 ? "Muat Ulang"
-                : "Memuat ML..."}
+                : "Memuat TF.js..."}
             </Text>
           </Pressable>
         </View>
@@ -341,9 +341,9 @@ function MainScreen() {
               Unggah atau Ambil Foto Tangan
             </Text>
             <Text className="text-slate-400 text-xs text-center mt-1.5 leading-5 max-w-xs">
-              Model MediaPipe HandLandmarker akan mendeteksi posisi tangan, 21
-              sendi jari, jumlah jari terbuka, serta klasifikasi gestur secara
-              otomatis.
+              Model TensorFlow.js HandPose mendeteksi 21 titik sendi tangan, lalu
+              jaringan saraf Sequential MLP (18 → 32 → 24 → 11) mengklasifikasi
+              gestur beserta probabilitas softmax-nya.
             </Text>
           </View>
         )}
@@ -438,8 +438,8 @@ function MainScreen() {
         {/* Footer Info */}
         <View className="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-3.5">
           <Text className="text-slate-400 text-[11px] text-center leading-4">
-            Ditenagai oleh MediaPipe HandLandmarker (float16) • React Native Expo
-            + TailwindCSS (NativeWind)
+            Ditenagai oleh TensorFlow.js (HandPose Detection + Sequential MLP) •
+            React Native Expo + TailwindCSS (NativeWind)
           </Text>
         </View>
       </ScrollView>

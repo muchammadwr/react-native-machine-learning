@@ -1,68 +1,46 @@
-import type {
-  FilesetResolver as FilesetResolverType,
-  HandLandmarker as HandLandmarkerType,
-} from "@mediapipe/tasks-vision";
-import { HandDetectionResult } from "../types/hand";
-import { buildDetectedHands } from "./handAnalysis";
+import * as tf from "@tensorflow/tfjs";
+import * as handPoseDetection from "@tensorflow-models/hand-pose-detection";
+import { HandDetectionResult, LandmarkPoint } from "../types/hand";
+import { buildDetectedHands, RawHandednessCategory } from "./handAnalysis";
+import {
+  GESTURE_MODEL_META,
+  initTfGestureClassifier,
+} from "./tfGestureClassifier";
 
-const VISION_ESM_CDN =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs";
-const WASM_CDN =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
-const MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+let detectorInstance: handPoseDetection.HandDetector | null = null;
+let initPromise: Promise<handPoseDetection.HandDetector> | null = null;
 
-interface MediaPipeVisionModule {
-  FilesetResolver: typeof FilesetResolverType;
-  HandLandmarker: typeof HandLandmarkerType;
+async function ensureTfBackend(): Promise<string> {
+  try {
+    await tf.setBackend("webgl");
+    await tf.ready();
+    return tf.getBackend() || "webgl";
+  } catch {
+    await tf.setBackend("cpu");
+    await tf.ready();
+    return tf.getBackend() || "cpu";
+  }
 }
 
-let landmarkerInstance: HandLandmarkerType | null = null;
-let initPromise: Promise<HandLandmarkerType> | null = null;
-
-async function loadVisionModule(): Promise<MediaPipeVisionModule> {
-  // Load via native browser dynamic import so Metro does not attempt to transform vision_bundle.mjs
-  const dynamicImport = new Function("url", "return import(url)") as (
-    url: string
-  ) => Promise<MediaPipeVisionModule>;
-  return dynamicImport(VISION_ESM_CDN);
-}
-
-export async function initWebHandLandmarker(): Promise<HandLandmarkerType> {
-  if (landmarkerInstance) return landmarkerInstance;
+export async function initWebHandDetector(): Promise<handPoseDetection.HandDetector> {
+  if (detectorInstance) return detectorInstance;
   if (initPromise) return initPromise;
 
   initPromise = (async () => {
-    const { FilesetResolver, HandLandmarker } = await loadVisionModule();
-    const vision = await FilesetResolver.forVisionTasks(WASM_CDN);
+    await ensureTfBackend();
 
-    try {
-      landmarkerInstance = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: MODEL_URL,
-          delegate: "GPU",
-        },
-        runningMode: "IMAGE",
-        numHands: 2,
-        minHandDetectionConfidence: 0.45,
-        minHandPresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      });
-    } catch {
-      landmarkerInstance = await HandLandmarker.createFromOptions(vision, {
-        baseOptions: {
-          modelAssetPath: MODEL_URL,
-          delegate: "CPU",
-        },
-        runningMode: "IMAGE",
-        numHands: 2,
-        minHandDetectionConfidence: 0.45,
-        minHandPresenceConfidence: 0.45,
-        minTrackingConfidence: 0.45,
-      });
-    }
+    // Initialize our custom trained TensorFlow.js Sequential MLP gesture classifier
+    initTfGestureClassifier(tf);
 
-    return landmarkerInstance;
+    // Initialize TensorFlow.js Hand Pose Detection GraphModels (detector + 3D landmarks)
+    const model = handPoseDetection.SupportedModels.MediaPipeHands;
+    detectorInstance = await handPoseDetection.createDetector(model, {
+      runtime: "tfjs",
+      modelType: "full",
+      maxHands: 2,
+    });
+
+    return detectorInstance;
   })();
 
   try {
@@ -79,7 +57,7 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement> {
     img.crossOrigin = "anonymous";
     img.onload = () => resolve(img);
     img.onerror = () =>
-      reject(new Error("Gagal memuat gambar untuk diproses oleh model ML."));
+      reject(new Error("Gagal memuat gambar untuk diproses oleh model TensorFlow.js."));
     img.src = src;
   });
 }
@@ -87,23 +65,45 @@ function loadHtmlImage(src: string): Promise<HTMLImageElement> {
 export async function detectHandOnWeb(
   imageUri: string
 ): Promise<HandDetectionResult> {
-  const landmarker = await initWebHandLandmarker();
+  const detector = await initWebHandDetector();
   const img = await loadHtmlImage(imageUri);
 
+  const imageWidth = img.naturalWidth || img.width || 1;
+  const imageHeight = img.naturalHeight || img.height || 1;
+
   const startedAt = performance.now();
-  const result = landmarker.detect(img);
+  const predictions = await detector.estimateHands(img, {
+    flipHorizontal: false,
+    staticImageMode: true,
+  });
   const elapsed = Math.round(performance.now() - startedAt);
 
-  const hands = buildDetectedHands(
-    result.landmarks ?? [],
-    result.handedness ?? result.handednesses
+  const landmarksList: LandmarkPoint[][] = predictions.map((hand) =>
+    hand.keypoints.map((kp) => ({
+      x: kp.x / imageWidth,
+      y: kp.y / imageHeight,
+      z: kp.z ?? 0,
+    }))
   );
+
+  const handednessList: RawHandednessCategory[][] = predictions.map((hand) => [
+    {
+      categoryName: hand.handedness,
+      displayName: hand.handedness,
+      score: hand.score,
+    },
+  ]);
+
+  const hands = buildDetectedHands(landmarksList, handednessList);
+  const backend = (tf.getBackend() || "cpu").toUpperCase();
 
   return {
     hands,
     inferenceTimeMs: Math.max(1, elapsed),
-    imageWidth: img.naturalWidth || img.width || 1,
-    imageHeight: img.naturalHeight || img.height || 1,
-    engine: "MediaPipe HandLandmarker (WebAssembly)",
+    imageWidth,
+    imageHeight,
+    engine: `TensorFlow.js v${tf.version.tfjs} (HandPose + Sequential MLP)`,
+    backend,
+    classifierInfo: `${GESTURE_MODEL_META.modelType} (${GESTURE_MODEL_META.architecture})`,
   };
 }

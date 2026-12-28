@@ -3,16 +3,14 @@ export const NATIVE_HAND_DETECTOR_HTML = `<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>HandSense ML Engine</title>
+  <title>HandSense TensorFlow.js Engine</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/hand-pose-detection@2.0.1/dist/hand-pose-detection.min.js"></script>
 </head>
 <body>
-<script type="module">
-  import { FilesetResolver, HandLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/vision_bundle.mjs";
-
-  const WASM_CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
-  const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
-
-  let handLandmarker = null;
+<script>
+  let detector = null;
+  let activeBackend = "cpu";
 
   function postToRN(payload) {
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
@@ -23,27 +21,28 @@ export const NATIVE_HAND_DETECTOR_HTML = `<!DOCTYPE html>
   async function initModel() {
     try {
       postToRN({ type: "STATUS", status: "loading" });
-      const vision = await FilesetResolver.forVisionTasks(WASM_CDN);
-      try {
-        handLandmarker = await HandLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
-          runningMode: "IMAGE",
-          numHands: 2,
-          minHandDetectionConfidence: 0.45,
-          minHandPresenceConfidence: 0.45,
-          minTrackingConfidence: 0.45,
-        });
-      } catch (_gpuErr) {
-        handLandmarker = await HandLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: MODEL_URL, delegate: "CPU" },
-          runningMode: "IMAGE",
-          numHands: 2,
-          minHandDetectionConfidence: 0.45,
-          minHandPresenceConfidence: 0.45,
-          minTrackingConfidence: 0.45,
-        });
+
+      if (!window.tf || !window.handPoseDetection) {
+        throw new Error("Library TensorFlow.js gagal dimuat dari CDN.");
       }
-      postToRN({ type: "STATUS", status: "ready" });
+
+      try {
+        await window.tf.setBackend("webgl");
+        await window.tf.ready();
+      } catch (_webglErr) {
+        await window.tf.setBackend("cpu");
+        await window.tf.ready();
+      }
+      activeBackend = (window.tf.getBackend() || "cpu").toUpperCase();
+
+      const model = window.handPoseDetection.SupportedModels.MediaPipeHands;
+      detector = await window.handPoseDetection.createDetector(model, {
+        runtime: "tfjs",
+        modelType: "full",
+        maxHands: 2,
+      });
+
+      postToRN({ type: "STATUS", status: "ready", backend: activeBackend });
     } catch (err) {
       postToRN({
         type: "STATUS",
@@ -54,30 +53,55 @@ export const NATIVE_HAND_DETECTOR_HTML = `<!DOCTYPE html>
   }
 
   function runDetection(requestId, dataUri) {
-    if (!handLandmarker) {
+    if (!detector) {
       postToRN({
         type: "RESULT",
         requestId,
-        error: "Model ML belum siap. Coba muat ulang model.",
+        error: "Model TensorFlow.js belum siap. Coba muat ulang model.",
       });
       return;
     }
 
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () => {
+    img.onload = async () => {
       try {
+        const imageWidth = img.naturalWidth || img.width || 1;
+        const imageHeight = img.naturalHeight || img.height || 1;
         const t0 = performance.now();
-        const res = handLandmarker.detect(img);
+
+        const predictions = await detector.estimateHands(img, {
+          flipHorizontal: false,
+          staticImageMode: true,
+        });
+
         const elapsed = Math.max(1, Math.round(performance.now() - t0));
+
+        const landmarks = (predictions || []).map((hand) =>
+          (hand.keypoints || []).map((kp) => ({
+            x: kp.x / imageWidth,
+            y: kp.y / imageHeight,
+            z: kp.z || 0,
+          }))
+        );
+
+        const handedness = (predictions || []).map((hand) => [
+          {
+            categoryName: hand.handedness || "Right",
+            displayName: hand.handedness || "Right",
+            score: typeof hand.score === "number" ? hand.score : 0.95,
+          },
+        ]);
+
         postToRN({
           type: "RESULT",
           requestId,
-          landmarks: res.landmarks || [],
-          handedness: res.handedness || res.handednesses || [],
+          landmarks,
+          handedness,
+          backend: activeBackend,
           inferenceTimeMs: elapsed,
-          imageWidth: img.naturalWidth || img.width || 1,
-          imageHeight: img.naturalHeight || img.height || 1,
+          imageWidth,
+          imageHeight,
         });
       } catch (err) {
         postToRN({
@@ -91,13 +115,13 @@ export const NATIVE_HAND_DETECTOR_HTML = `<!DOCTYPE html>
       postToRN({
         type: "RESULT",
         requestId,
-        error: "Gagal membaca data gambar di engine ML.",
+        error: "Gagal membaca data gambar di engine TensorFlow.js.",
       });
     };
     img.src = dataUri;
   }
 
-  window.addEventListener("message", (event) => {
+  function handleIncoming(event) {
     try {
       const msg = JSON.parse(event.data);
       if (msg.type === "DETECT") {
@@ -106,18 +130,10 @@ export const NATIVE_HAND_DETECTOR_HTML = `<!DOCTYPE html>
         initModel();
       }
     } catch (_e) {}
-  });
+  }
 
-  document.addEventListener("message", (event) => {
-    try {
-      const msg = JSON.parse(event.data);
-      if (msg.type === "DETECT") {
-        runDetection(msg.requestId, msg.dataUri);
-      } else if (msg.type === "RELOAD") {
-        initModel();
-      }
-    } catch (_e) {}
-  });
+  window.addEventListener("message", handleIncoming);
+  document.addEventListener("message", handleIncoming);
 
   initModel();
 </script>

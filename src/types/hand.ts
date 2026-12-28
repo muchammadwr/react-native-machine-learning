@@ -29,6 +29,11 @@ export interface GestureLabel {
   description: string;
 }
 
+export interface GesturePrediction {
+  gesture: GestureLabel;
+  probability: number;
+}
+
 export interface DetectedHand {
   index: number;
   handedness: "Left" | "Right";
@@ -39,6 +44,8 @@ export interface DetectedHand {
   fingersUp: FingerState;
   fingerCount: number;
   gesture: GestureLabel;
+  gestureConfidence: number;
+  topPredictions: GesturePrediction[];
 }
 
 export interface HandDetectionResult {
@@ -47,6 +54,8 @@ export interface HandDetectionResult {
   imageWidth: number;
   imageHeight: number;
   engine: string;
+  backend: string;
+  classifierInfo: string;
 }
 
 export interface DetectionHistoryItem {
